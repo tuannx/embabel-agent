@@ -439,8 +439,10 @@
                             <argLine>@{argLine} -Duser.language=en -Duser.country=US -javaagent:${vmlens.agent.directory}/agent.jar</argLine>
                             <includes>
                                 <include>**/*VmlensTest.*</include>
+                                <include>**/VmlensPositiveControlTest.*</include>
                             </includes>
                             <!-- Reruns would interleave traces from several JVM runs in one report. -->
+                            <failOnFlakeCount>0</failOnFlakeCount>
                             <rerunFailingTestsCount>0</rerunFailingTestsCount>
                         </configuration>
                     </plugin>
