@@ -17,9 +17,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Run arcade-agent architecture analysis
-        uses: arcade-agent/arcade-agent/actions/analyze@v0.4.1
+        uses: arcade-agent/arcade-agent/actions/analyze@v0.4.2
         with:
-          arcade-agent-version: "0.4.1"
+          arcade-agent-version: "0.4.2"
           source-path: "."
           languages: "java,kotlin"
           repo-name: "embabel-agent"

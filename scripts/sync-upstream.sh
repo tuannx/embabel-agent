@@ -11,33 +11,14 @@ FORK_ONLY_PATHS=(
   ".github/workflows/arcade-agent-analysis.yml"
   ".cursor/rules/arcade-architecture.mdc"
   ".github/FORK_ONLY.md"
+  "scripts/sync-upstream.sh"
 )
 
-restore_fork_only_paths() {
-  local source_ref="$1"
-  for path in "${FORK_ONLY_PATHS[@]}"; do
-    if git cat-file -e "${source_ref}:${path}" 2>/dev/null; then
-      git checkout "${source_ref}" -- "$path"
-      echo "Restored fork-only: ${path}"
-    fi
-  done
-}
-
-ensure_gitignore_arcade_block() {
-  if ! grep -q 'arcade-agent local analysis' .gitignore 2>/dev/null; then
-    cat >> .gitignore <<'EOF'
-
-# arcade-agent local analysis outputs (fork-only)
-arcade_analysis_*.json
-arcade_analysis_*.html
-arcade_analysis_baseline.json
-pr_comment.md
-.arcade-cache/
-
-# local arcade-agent venv
-.arcade-venv/
-EOF
-    echo "Appended fork-only arcade-agent gitignore entries."
+restore_stash_if_needed() {
+  if [ "$STASH_NEEDED" = true ]; then
+    echo ""
+    echo "=== RESTORING LOCAL CHANGES ==="
+    git stash pop 2>/dev/null || echo "Stash pop skipped (may have conflicts — check git stash list)"
   fi
 }
 
@@ -73,15 +54,17 @@ if [ "$LAST_HASH" = "$CURRENT_HASH" ] && git merge-base --is-ancestor "$CURRENT_
   else
     echo "=== RECONCILING ORIGIN ($AHEAD ahead, $BEHIND behind) ==="
     if [ "$BEHIND" != "0" ]; then
-      git merge origin/main --no-edit
+      git merge --ff-only origin/main 2>&1 || {
+        echo "ERROR: local main diverged from origin/main; resolve manually before syncing." >&2
+        restore_stash_if_needed
+        exit 1
+      }
     fi
-    git push origin main 2>&1
+    git push --force-with-lease origin main 2>&1
     echo "$CURRENT_HASH" > "$STATE_FILE"
     echo "ORIGIN_SYNCHRONIZED: $CURRENT_HASH"
   fi
-  if [ "$STASH_NEEDED" = true ]; then
-    git stash pop 2>/dev/null || true
-  fi
+  restore_stash_if_needed
   exit 0
 fi
 
@@ -95,42 +78,39 @@ else
   git log --oneline upstream/main -1
 fi
 
-# ---- Merge upstream into fork's main ----
+# ---- Rebase fork commits onto upstream/main ----
 echo ""
-echo "=== MERGING UPSTREAM ==="
+echo "=== REBASING ONTO UPSTREAM ==="
 git checkout main
-PRE_MERGE_REF=$(git rev-parse main)
-if git merge upstream/main --ff-only 2>/dev/null; then
-  echo "Fast-forward merge successful."
-else
-  echo "Fast-forward not possible, trying normal merge..."
-  git merge upstream/main --no-edit 2>&1
+BEHIND_ORIGIN=$(git rev-list --count "main..origin/main")
+if [ "$BEHIND_ORIGIN" != "0" ]; then
+  if ! git merge --ff-only origin/main 2>&1; then
+    echo "ERROR: local main is behind/diverged from origin/main; reconcile manually first." >&2
+    restore_stash_if_needed
+    exit 1
+  fi
 fi
+
+if ! git rebase upstream/main 2>&1; then
+  echo "ERROR: Rebase onto upstream/main conflicted; aborting rebase cleanly." >&2
+  git rebase --abort 2>/dev/null || true
+  restore_stash_if_needed
+  exit 1
+fi
+echo "Rebase onto upstream/main successful."
+
+for path in "${FORK_ONLY_PATHS[@]}"; do
+  if [ ! -e "$path" ]; then
+    echo "WARNING: expected fork-only path missing after rebase: $path" >&2
+  fi
+done
 
 echo ""
-echo "=== RESTORING FORK-ONLY ASSETS (arcade-agent) ==="
-restore_fork_only_paths "${PRE_MERGE_REF}"
-ensure_gitignore_arcade_block
-if ! git diff --quiet; then
-  git add "${FORK_ONLY_PATHS[@]}" .gitignore 2>/dev/null || true
-  git commit -m "chore: restore fork-only arcade-agent assets after upstream sync" --no-edit 2>/dev/null \
-    || echo "No fork-only restore commit needed."
-fi
-
 echo "=== PUSHING TO FORK ==="
-if ! git push origin main 2>&1; then
-  echo "Push raced with an origin update; fetching, merging, and retrying..."
-  git fetch origin main
-  git merge origin/main --no-edit
-  git push origin main 2>&1
-fi
+git push --force-with-lease origin main 2>&1
 
 # ---- Restore local changes ----
-if [ "$STASH_NEEDED" = true ]; then
-  echo ""
-  echo "=== RESTORING LOCAL CHANGES === "
-  git stash pop 2>/dev/null || echo "Stash pop skipped (may have conflicts — check git stash list)"
-fi
+restore_stash_if_needed
 
 # ---- Show new releases (v-prefixed tags) ----
 echo ""

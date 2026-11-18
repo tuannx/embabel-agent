@@ -9,7 +9,7 @@ When checking architecture, modularity, smells, blast radius, or placing new cod
 
 ## Default workflow
 
-1. Prefer MCP `analyze` on the repo root with `algorithm: "pkg"` and `languages: ["java", "kotlin"]` on `ingest` when the MCP server supports polyglot ingest. CI pins **arcade-agent 0.3.0** (`arcade-self-analysis --languages java,kotlin` for explicit java+kotlin polyglot). Avoid `language: "multi"` for the baseline; it also picks up docs/tooling languages and skews component counts.
+1. Prefer MCP `analyze` on the repo root with `algorithm: "pkg"` and `languages: ["java", "kotlin"]` on `ingest` when the MCP server supports polyglot ingest. CI pins **arcade-agent 0.4.2** (`arcade-agent/arcade-agent/actions/analyze@v0.4.2` with `languages: "java,kotlin"` for explicit java+kotlin polyglot). Avoid `language: "multi"` for the baseline; it also picks up docs/tooling languages and skews component counts.
 2. For fine-grained steps, chain `ingest` → `parse` → `recover` → `detect_smells` / `compute_metrics` / `explain_component` / `query`, reusing returned `session_id` values between tools. Pass `languages: ["java", "kotlin"]` on ingest when supported.
 3. For a concrete change, prefer `context_for_task`, `diff_impact`, or `dependency_cone` to find the right package/component and dependents.
 4. Prefer existing recovered components from the current polyglot PKG baseline over inventing new top-level modules unless the task requires it.
@@ -24,5 +24,6 @@ When checking architecture, modularity, smells, blast radius, or placing new cod
 ## Notes
 
 - Pass session IDs between tools; call `get_full_result` only when the summary is insufficient.
-- Previous Java-only BalancedArchitectureScore baseline was **0.6312** (PKG, ~303 entities). Current PKG baseline with arcade-agent **0.3.0** (`--languages java,kotlin`), CI-canonical on main: **BalancedArchitectureScore ~0.4106**, 877 files / 6046 entities / 6 components (Agent, Chat, Coding, Common, Plan, Ux). Known upstream bug (`source/filtering.py` in 0.3.0): any path segment named `test`/`tests` is excluded, so ~25 main-scope files under `com.embabel.agent/com.embabel.common test.*` packages are silently dropped (e.g. PR #4's `test/eval/*` added 0 entities vs PR #3). Older 0.2.0-era runs: Kotlin-primary auto-detect ~0.4137 (~5130 entities); MCP polyglot ~0.4146 (~5427 entities). Compare runs against the matching pin, not the Java-only score.
+- Current PKG baseline with arcade-agent **0.4.2** (`--languages java,kotlin`), measured after rebasing onto `upstream/main` (`fdcaef4dc`): **BalancedArchitectureScore 0.4198** (`RCI 0.7619`, `BasicMQ 0.5330`, `TurboMQ 3.1981`), **978 files / 7031 entities / 44104 edges** (`1341 classes`, `4515 methods`) / **6 components** (`Agent` 5361, `Common` 1246, `Chat` 179, `Plan` 102, `Ux` 82, `Coding` 61), **7 smells**.
+- Historical baselines for reference only: pre-rebase `0.4.1`/`0.4.2` (`c915a91f3`, **BalancedArchitectureScore 0.4201**, 962 files / 6894 entities / 43232 edges); `0.3.0` (`~0.4106`, 877 files / 6046 entities — had the `test`/`tests` segment filtering issue); `0.2.0` (`~0.4137`–`0.4146`); Java-only (`0.6312`, ~303 entities). Always compare runs against the matching version and `java,kotlin` scope.
 - Keep tool outputs token-budgeted via `max_tokens` when possible.
