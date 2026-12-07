@@ -34,6 +34,7 @@ import com.openai.core.http.Headers
 import com.openai.core.http.HttpClient
 import com.openai.core.http.HttpRequest
 import com.openai.core.http.HttpResponse
+import com.openai.models.responses.EasyInputMessage
 import com.openai.models.responses.Response
 import com.openai.models.responses.ResponseCreateParams
 import com.openai.models.responses.ResponseError
@@ -123,9 +124,9 @@ class OpenAiResponsesChatModelTest {
         return params.captured
     }
 
-    private fun respondWith(response: Response) {
+    private fun respondWith(vararg responses: Response) {
         every { client.responses() } returns responseService
-        every { responseService.create(any<ResponseCreateParams>()) } returns response
+        every { responseService.create(any<ResponseCreateParams>()) } returnsMany responses.toList()
     }
 
     @Nested
@@ -281,24 +282,41 @@ class OpenAiResponsesChatModelTest {
             }
         }
 
-        /**
-         * The Responses API has no system role: a system message carried as an input item is
-         * treated as ordinary user text, quietly losing its authority over the model.
-         */
         @Test
-        fun `system messages become instructions, everything else becomes input`() {
+        fun `previous response id is added to response create params`() {
             val params = capture(
                 Prompt(
-                    listOf(SystemMessage("You are terse."), UserMessage("Hello")),
-                    OpenAiChatOptions.builder().model(OpenAiModels.GPT_5_PRO).build(),
+                    listOf(UserMessage("Continue")),
+                    OpenAiChatOptions.builder()
+                        .model("gpt-5-pro")
+                        .extraBody(mapOf(OpenAiResponsesOptions.PREVIOUS_RESPONSE_ID to "resp_previous"))
+                        .build(),
                 )
             )
 
-            assertEquals("You are terse.", params.instructions().orElse(null))
+            assertEquals("resp_previous", params.previousResponseId().orElse(null))
+        }
 
-            val input = params.input().orElseThrow().asResponse()
-            assertEquals(1, input.size, "The system message must not also appear as input")
-            assertEquals("Hello", input.single().easyInputMessage().orElseThrow().content().asTextInput())
+        /**
+         * From GPT-6.2 the API appends top-level `instructions` after `input` and never caches them.
+         * The system prompt must lead `input` as a `developer` message so it keeps its place and
+         * its authority, and stays in the cached prefix.
+         */
+        @Test
+        fun `system messages lead the input as one developer message`() {
+            val params = capture(
+                Prompt(
+                    listOf(UserMessage("Hello"), SystemMessage("You are terse."), SystemMessage("Answer in English.")),
+                    OpenAiChatOptions.builder().model(OpenAiModels.GPT_62_ASTRA).build(),
+                )
+            )
+
+            assertTrue(params.instructions().isEmpty, "Top-level instructions follow the input from GPT-6.2")
+
+            val input = params.input().orElseThrow().asResponse().map { it.easyInputMessage().orElseThrow() }
+            assertEquals(listOf(EasyInputMessage.Role.DEVELOPER, EasyInputMessage.Role.USER), input.map { it.role() })
+            assertEquals("You are terse.\nAnswer in English.", input[0].content().asTextInput())
+            assertEquals("Hello", input[1].content().asTextInput())
         }
 
         /**
@@ -649,6 +667,20 @@ class OpenAiResponsesChatModelTest {
 
     @Nested
     inner class ResponseMapping {
+
+        @Test
+        fun `each response id is reported in standard response metadata`() {
+            respondWith(
+                textResponse("one", responseId = "resp_1"),
+                textResponse("two", responseId = "resp_2"),
+                textResponse("three", responseId = "resp_3"),
+            )
+
+            assertEquals(
+                listOf("resp_1", "resp_2", "resp_3"),
+                List(3) { model.call(Prompt("Hi")).metadata.id },
+            )
+        }
 
         @Test
         fun `text output becomes the assistant message`() {
@@ -1025,7 +1057,11 @@ class OpenAiResponsesChatModelTest {
             .totalTokens(inputTokens + outputTokens)
             .build()
 
-    private fun textResponse(text: String, usage: ResponseUsage? = null): Response =
+    private fun textResponse(
+        text: String,
+        usage: ResponseUsage? = null,
+        responseId: String = "resp_1",
+    ): Response =
         response(
             ResponseOutputItem.ofMessage(
                 ResponseOutputMessage.builder()
@@ -1035,6 +1071,7 @@ class OpenAiResponsesChatModelTest {
                     .build()
             ),
             usage = usage,
+            responseId = responseId,
         )
 
     private fun response(
@@ -1043,9 +1080,10 @@ class OpenAiResponsesChatModelTest {
         status: ResponseStatus? = null,
         error: ResponseError? = null,
         incompleteDetails: Response.IncompleteDetails? = null,
+        responseId: String = "resp_1",
     ): Response =
         Response.builder()
-            .id("resp_1")
+            .id(responseId)
             .createdAt(0.0)
             .model(OpenAiModels.GPT_5_PRO)
             .output(output.toList())
