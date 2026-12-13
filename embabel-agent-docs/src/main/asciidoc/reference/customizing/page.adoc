@@ -180,8 +180,9 @@ fun luna(): LlmService<*> =
 ====
 
 NOTE: Each LLM name must be registered once. The OpenAI starter already registers every catalog model, `gpt-6-luna` included, with its pricing.
-If two `LlmService` beans share a name, lookups by name use only the first, and startup logs a warning listing each registration's provider and whether it is priced.
-When the first has no pricing model, a run's reported cost is incomplete under the default budget, and a run with an explicit cost limit stops when it calls that model.
+If two `LlmService` beans share a name, lookups by name use only the first matching service bean in the order the application context lists them.
+Startup logs a warning listing each registration's provider and whether it is priced.
+When the first has no pricing model, a run's reported cost is incomplete under the default budget, and a run with an explicit cost limit terminates early after calling that model, with an error naming it (see <<reference.agent-process__unpriced-models,models without a price>>).
 Register your own service only under a name no starter registers, or without the OpenAI starter, and give it a pricing model.
 
 `llm` builds a model the way the shipped OpenAI catalog (`models/openai-models.yml`) declares it, so you need not choose between `openAiResponsesLlm` and `openAiCompatibleLlm` yourself.
@@ -195,6 +196,7 @@ val astra: LlmService<*> = OpenAiCompatibleModelFactory(baseUrl = null, apiKey =
 ----
 
 - *Requests*: no sampling parameters are sent, and `LlmOptions.maxTokens` becomes `max_output_tokens`, which also covers reasoning tokens.
+- *Storage*: when calling the adapter directly, set a Boolean under `OpenAiResponsesOptions.STORE` in `OpenAiChatOptions.extraBody`. A prompt option overrides the adapter's default options. Use a stored response ID under `OpenAiResponsesOptions.PREVIOUS_RESPONSE_ID` to continue a conversation.
 - *Reasoning*: set the effort per call with `LlmOptions.withOpenAiReasoningEffort("low")`. It is sent as the Responses `reasoning.effort` whatever the `provider` name is.
 - *Structured output*: native only when `nativeSupport` declares it, as with the catalog settings above. Schemas that fail the native-output compatibility check fall back to prompt-based output, as for catalog models. Without `nativeSupport`, structured output is prompt-based.
 - *Media*: media attached to a user message is sent after the text, images as `input_image` and other media, such as a document from `withDocument`, as `input_file`: bytes as a `data:` URL with the media's name, a string or URL as given. OpenAI decides which file types it reads; a type it refuses fails the call with OpenAI's reason.

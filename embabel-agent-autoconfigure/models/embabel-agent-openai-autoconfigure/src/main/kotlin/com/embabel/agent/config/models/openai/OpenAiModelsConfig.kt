@@ -27,7 +27,6 @@ import com.embabel.common.ai.autoconfig.ProviderInitialization
 import com.embabel.common.ai.autoconfig.RegisteredModel
 import com.embabel.common.ai.model.EmbeddingService
 import com.embabel.common.ai.model.LlmOptionsProperties
-import com.embabel.common.ai.model.PerTokenPricingModel
 import com.embabel.common.ai.model.PricingModel
 import com.embabel.common.util.ExcludeFromJacocoGeneratedReport
 import com.embabel.common.util.ObjectProviders
@@ -77,6 +76,9 @@ class OpenAiProperties : OpenAiCompatibleClientProperties(), RetryProperties {
      * Keys are OpenAI model ids and values select Chat Completions or Responses.
      */
     var apiFormatOverrides: Map<String, OpenAiApiFormat> = emptyMap()
+
+    /** Whether the Responses API stores responses. Unset uses the provider default. */
+    var responsesStore: Boolean? = null
 
     /**
      *  Maximum number of attempts.
@@ -146,6 +148,13 @@ class OpenAiModelsConfig(
     httpClientCustomizers = httpClientCustomizers,
     timeouts = properties.clientTimeouts(),
 ) {
+
+    /**
+     * The base factory returns null. Use the value Spring Boot binds to
+     * [OpenAiProperties.responsesStore] from `embabel.agent.platform.models.openai.responses-store`.
+     */
+    override val responsesStore: Boolean?
+        get() = properties.responsesStore
 
     init {
         logger.info("OpenAI models are available: {}", properties)
@@ -220,12 +229,7 @@ class OpenAiModelsConfig(
         catalogLlm(
             definition = modelDef,
             provider = OpenAiModels.PROVIDER,
-            pricingModel = modelDef.pricingModel?.let {
-                PerTokenPricingModel(
-                    usdPer1mInputTokens = it.usdPer1mInputTokens,
-                    usdPer1mOutputTokens = it.usdPer1mOutputTokens,
-                )
-            },
+            pricingModel = modelDef.pricingModel,
             knowledgeCutoffDate = modelDef.knowledgeCutoffDate,
             nativeStructuredOutputConfigurer = nativeStructuredOutputConfigurer,
         )
